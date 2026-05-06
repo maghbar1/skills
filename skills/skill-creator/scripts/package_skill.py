@@ -24,6 +24,15 @@ EXCLUDE_FILES = {".DS_Store"}
 ROOT_EXCLUDE_DIRS = {"evals"}
 
 
+def path_is_relative_to(path: Path, base: Path) -> bool:
+    """Return whether path is contained by base, compatible with older Python."""
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
 def should_exclude(rel_path: Path) -> bool:
     """Check if a path should be excluded from packaging."""
     parts = rel_path.parts
@@ -88,13 +97,26 @@ def package_skill(skill_path, output_dir=None):
 
     # Create the .skill file (zip format)
     try:
+        package_files = []
+        for file_path in skill_path.rglob('*'):
+            arcname = file_path.relative_to(skill_path.parent)
+            if file_path.is_symlink():
+                print(f"❌ Error: Symlinks are not allowed in skill packages: {arcname}")
+                return None
+            if not file_path.is_file():
+                continue
+            if not path_is_relative_to(file_path.resolve(), skill_path):
+                print(f"❌ Error: File resolves outside the skill directory: {arcname}")
+                return None
+            if should_exclude(arcname):
+                package_files.append((file_path, arcname, True))
+                continue
+            package_files.append((file_path, arcname, False))
+
         with zipfile.ZipFile(skill_filename, 'w', zipfile.ZIP_DEFLATED) as zipf:
             # Walk through the skill directory, excluding build artifacts
-            for file_path in skill_path.rglob('*'):
-                if not file_path.is_file():
-                    continue
-                arcname = file_path.relative_to(skill_path.parent)
-                if should_exclude(arcname):
+            for file_path, arcname, excluded in package_files:
+                if excluded:
                     print(f"  Skipped: {arcname}")
                     continue
                 zipf.write(file_path, arcname)
